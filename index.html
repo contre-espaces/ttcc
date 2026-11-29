@@ -289,14 +289,13 @@
   }
   @media (prefers-reduced-motion: reduce) { .drops button, .rfil button, .st, .btn-line, .note button { transition: none; transform: none !important; } }
 
-  /* 원두 정보: 로스터리 설명은 접어 두기 */
-  .story { border-top: 1px solid var(--hair); padding-top: 4px; }
-  .story > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 6px; min-height: 44px; font-size: 14px; font-weight: 500; color: var(--foreground); }
-  .story > summary::-webkit-details-marker { display: none; }
-  .story > summary::after { content: "+"; margin-left: auto; font-size: 18px; color: var(--muted-foreground); }
-  .story[open] > summary::after { content: "−"; }
-  .story h4 { margin: 8px 0 4px; font-size: 12px; font-weight: 500; color: var(--muted-foreground); letter-spacing: .02em; }
-  .story p { margin: 0 0 8px; font-size: 14px; line-height: 1.7; color: var(--foreground); }
+  /* 원두 정보 아래: 가공 과정·원두 설명은 펼쳐 두고, 긴 글만 6줄에서 '더 보기' */
+  .story { border-top: 1px solid var(--hair); padding-top: 12px; display: flex; flex-direction: column; gap: 14px; }
+  .story h4 { margin: 0 0 4px; font-size: 12px; font-weight: 500; color: var(--muted-foreground); letter-spacing: .02em; }
+  .story p { margin: 0; font-size: 14px; line-height: 1.7; color: var(--foreground); white-space: pre-line; }
+  .story .long:not(.open) p { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
+  .story .more { margin-top: 2px; min-height: 44px; padding: 0; border: 0; background: none; font: inherit; font-size: 13px; font-weight: 500; color: var(--muted-foreground); cursor: pointer; }
+  .story .none { font-size: 13px; color: var(--muted-foreground); }
   /* 멤버 감상: 점수 칸과 따로, 읽기 좋은 크기로 */
   .reviews { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
   .reviews li { padding: 12px 14px; border-radius: 14px; background: var(--glass-sub); box-shadow: var(--glass-hi); display: flex; flex-direction: column; gap: 6px; }
@@ -501,6 +500,7 @@
     msg: {},            // 원두별 저장 상태 { text, err }
     draft: {},          // 저장 전 감상 (다시 그려도 유지)
     felt: {},           // 저장 전 느낀 노트 [원두ID] = ['베르가못', …]
+    more: {},           // 펼친 긴 설명 ('원두id:proc|desc')
     addNote: {},        // 직접 추가하는 노트 입력값 (S.add는 '레이더에서 담기' 상태라 이름을 따로 씀)
     busy: {}            // 원두별 저장 중
   };
@@ -884,7 +884,12 @@
       <div class="tiles">${tiles.map(([k, v]) => `<div><span>${k}</span><b>${esc(v)}</b></div>`).join('')}</div>
 
       ${facts.length ? `<dl class="sh-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>` : ''}
-      ${b.procText || b.desc ? `<details class="story"><summary>로스터리 설명</summary>${[['가공 과정', b.procText], ['원두 이야기', b.desc]].filter((x) => x[1]).map(([h, x]) => `<h4>${h}</h4><p>${esc(x)}</p>`).join('')}</details>` : ''}
+      <div class="story">${b.procText || b.desc
+        ? [['proc', '가공 과정', b.procText], ['desc', '원두 설명', b.desc]].filter((x) => x[2]).map(([k, h, x]) => {
+            const long = x.length > 220, open = !!S.more[b.id + ':' + k];
+            return `<section class="${long ? 'long' : ''}${open ? ' open' : ''}"><h4>${h}</h4><p>${esc(x)}</p>${long ? `<button type="button" class="more" data-more="${k}" aria-expanded="${open}">${open ? '접기' : '더 보기'}</button>` : ''}</section>`;
+          }).join('')
+        : '<p class="none">로스터리가 가공 과정·원두 설명을 따로 적지 않은 원두예요.</p>'}</div>
 
       <section class="rate-card" aria-label="내 평가">
         ${!S.me ? `
@@ -987,6 +992,13 @@
     if (t.dataset.roaster) { S.roaster = t.dataset.roaster; S.open = null; render(); return; }
     if (t.dataset.past) { const d = Number(t.dataset.past); S.drop = S.drop === d ? null : d; history.replaceState(null, '', S.drop ? '#d-' + S.drop : location.pathname); render(); return; }
     if (t.dataset.close) { $('#sheet').close(); return; }
+    if (t.dataset.more) {   // 긴 설명 펼치기·접기 (별점 저장 뒤 다시 그려도 그대로)
+      const k = S.open + ':' + t.dataset.more, on = !S.more[k];
+      S.more[k] = on;
+      t.closest('section').classList.toggle('open', on);
+      t.textContent = on ? '접기' : '더 보기'; t.setAttribute('aria-expanded', on);
+      return;
+    }
     if (t.dataset.felt != null && t.dataset.felt !== undefined && t.closest('#sheet')) {
       const b = beans().find((x) => x.id === S.open); if (!b) return;
       const f = feltOf(b).slice(); const i = f.indexOf(t.dataset.felt);
