@@ -672,8 +672,8 @@
   const avgOf = (b) => { const v = Object.values(b.ratings).map((r) => r.score); return v.length ? v.reduce((a, c) => a + c, 0) / v.length : null; };
   const daysSince = (iso) => { if (!iso) return null; const t = new Date(iso + 'T00:00:00+09:00'); const n = Math.floor((Date.now() - t.getTime()) / 86400000); return n >= 0 ? n : null; };
   // 로스터리 라벨: 노션 '로스터리' 칸이 비어 있으면 SEY. 이름마다 늘 같은 색
-  // 생산자 칸: 원두명에 이미 들어 있는 이름은 빼고 (생산자 또는 농장만)
-  const prodOf = (b) => { const nm = String(b.name || '').toLowerCase(); return [b.producer, b.farm].filter((x) => x && nm.indexOf(String(x).toLowerCase()) < 0).filter((x, i, a) => a.indexOf(x) === i).join(' · '); };
+  // 생산 칸: 생산자 · 농장(워싱 스테이션). 원두명과 똑같은 값만 뺌
+  const prodOf = (b) => { const nm = String(b.name || '').trim().toLowerCase(); return [b.producer, b.farm].map((x) => String(x || '').trim()).filter((x) => x && x.toLowerCase() !== nm).filter((x, i, a) => a.indexOf(x) === i).join(' · '); };
   const roasterOf = (b) => String(b.roaster || '').trim() || 'SEY';
   const RT = ['#fcab79', '#a8d8c4', '#f4d35e', '#d4b8ec', '#f4a0b4', '#e8c79e'];
   const rtColor = (n) => { if (n === 'SEY') return RT[0]; let h = 0; for (const c of n) h = (h * 31 + c.codePointAt(0)) >>> 0; return RT[1 + (h % (RT.length - 1))]; };
@@ -861,7 +861,7 @@
     const tiles = [['산지', b.country || '—'], ['가공', b.process || '—'], ['품종', b.varieties.join(' · ') || '—']];
     const facts = [
       b.origin && ['지역', b.origin],
-      prodOf(b) && ['생산자', prodOf(b)],
+      prodOf(b) && ['생산', prodOf(b)],
       b.altitude && ['고도', b.altitude],
       b.harvest && ['수확', b.harvest],
       b.price && ['가격', fmtPrice(b.price, b.currency) + (b.size ? ' · ' + b.size : '')]
