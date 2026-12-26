@@ -915,6 +915,8 @@
     ].filter(Boolean);
     const gp = b.green || {};   // 생두 1kg 값: 농가 → 배에 실을 때 → 로스터리 도착 (카드에 적힌 것만)
     const green = [['농가에서', 'Farm gate', gp.farm], ['배에 실을 때', 'FOB', gp.fob], ['로스터리 도착', 'DDP', gp.ddp]].filter((x) => x[2] > 0);
+    const won = (v) => gp.fx > 0 ? fmtPrice(Math.round(v * gp.fx / 10) * 10, 'KRW') : fmtPrice(v, 'USD');   // 도착일 환율, 10원 단위
+    const fxNote = gp.fx > 0 ? ` · 환율 ${Math.round(gp.fx).toLocaleString('ko-KR')}원` : '';
     const felt = feltOf(b);
     const pool = b.notes.concat(felt.filter((x) => b.notes.indexOf(x) < 0));
     const busy = !!S.busy[b.id];
@@ -933,7 +935,7 @@
       <div class="tiles">${tiles.map(([k, v]) => `<div><span>${k}</span><b>${esc(v)}</b></div>`).join('')}</div>
 
       ${facts.length ? `<dl class="sh-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>` : ''}
-      ${green.length ? `<section class="green" aria-label="생두 가격"><h4>생두 가격 <span>1kg 기준</span></h4><dl>${green.map(([k, en, v]) => `<div><dt>${k}<small>${en}</small></dt><dd>${fmtPrice(v, 'USD')}</dd></div>`).join('')}</dl></section>` : ''}
+      ${green.length ? `<section class="green" aria-label="생두 가격"><h4>생두 가격 <span>1kg 기준${fxNote}</span></h4><dl>${green.map(([k, en, v]) => `<div><dt>${k}<small>${en}</small></dt><dd>${won(v)}</dd></div>`).join('')}</dl></section>` : ''}
       <div class="story">${b.procText || b.desc
         ? [['proc', '가공 과정', b.procText], ['desc', '원두 설명', b.desc]].filter((x) => x[2]).map(([k, h, x]) => {
             const long = x.length > 220, open = !!S.more[b.id + ':' + k];
