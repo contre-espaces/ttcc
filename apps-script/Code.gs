@@ -77,6 +77,7 @@ const W = {
   sel: (s) => ({ select: s ? { name: optName_(s) } : null }),
   multi: (arr) => ({ multi_select: uniq_((arr || []).map(optName_).filter(Boolean)).slice(0, 20).map((n) => ({ name: n })) }),
   url: (s) => ({ url: s || null }),
+  long: (s) => ({ rich_text: (String(s || '').match(/[\s\S]{1,1900}/g) || []).slice(0, 90).map((c) => ({ text: { content: c } })) }),   // 2000자 넘는 글: 나눠서 저장
   rel: (ids) => ({ relation: ids.map((id) => ({ id: id })) })
 };
 
@@ -96,7 +97,8 @@ function fillBeans() {
       const pr = pg.properties;
       if (!P.url(pr['상품 URL']) && isUrl_(P.text(pr['원두명']))) return true;   // 원두명 칸에 URL을 붙여넣은 경우
       // SEY가 아닌 원두는 국가를 손으로 적으므로, 국가가 비어 있어도 다시 시도하지 않음
-      return P.url(pr['상품 URL']) && ((isSey_(pr) && !P.sel(pr['국가'])) || !P.text(pr['원두 번호']) || !P.url(pr['별점 링크']) || !P.text(pr['생산자']));   // 생산자 비어 있음: 레이더 정보로 자세한 칸 채우기
+      if (!P.url(pr['상품 URL'])) return !!P.text(pr['원두명']) && P.num(pr['DROP']) != null && (!P.text(pr['원두 번호']) || !P.url(pr['별점 링크']));   // 상품 페이지 없는 원두(구독 전용 등): 번호·링크만
+      return (isSey_(pr) && !P.sel(pr['국가'])) || !P.text(pr['원두 번호']) || !P.url(pr['별점 링크']) || !P.text(pr['생산자']);   // 생산자 비어 있음: 레이더 정보로 자세한 칸 채우기
     });
     if (!todo.length) return;
     const radar = radarIndex_();
@@ -127,7 +129,7 @@ function fillOne_(pg, all, radar) {
   const sey = hit ? hit.sey : isSey_(pr);
   if (hit && hit.roaster && !P.sel(pr['로스터리'])) props['로스터리'] = W.sel(hit.roaster);
   if (!P.sel(pr['국가']) && (sey || hit || !P.text(pr['원두 번호']))) {
-    let info = hit || shopifyInfo_(url);
+    let info = hit || (url ? shopifyInfo_(url) : null);
     if (info && !sey && !hit) info.price = null;            // 레이더 밖 외국 가게: 통화가 달라 가격은 손으로
     if (info) {
       if (nameEmpty && info.name) props['원두명'] = W.title(info.name);
@@ -338,6 +340,7 @@ function clubData_(fresh) {
       arrived: P.date(pr['도착일']),
       price: P.num(pr['가격']),
       currency: P.sel(pr['통화']) || 'KRW',
+      green: { farm: P.num(pr['생두 농가($/kg)']), fob: P.num(pr['생두 FOB($/kg)']), ddp: P.num(pr['생두 DDP($/kg)']) },   // 생두 1kg 값 (달러, 카드에 적힌 것만)
       rest: P.num(pr['디개싱(일)']),   // 로스팅 후 며칠부터 맛보기 좋은지 (비우면 페이지에서 7일)
       url: P.url(pr['상품 URL']),
       roaster: isSey_(pr) ? '' : P.sel(pr['로스터리']),
@@ -352,7 +355,14 @@ function clubData_(fresh) {
     const m = P.sel(pr['멤버']);
     const score = P.num(pr['별점']);
     P.rel(pr['원두']).forEach((bid) => {
-      if (byId[bid] && m && score) byId[bid].ratings[m] = { score: score, note: P.text(pr['코멘트']), felt: P.text(pr['느낀 노트']).split(/\s*·\s*/).filter(Boolean), at: pg.created_time || '' };   // at: 처음 남긴 때 (멤버 평가 순서)
+      if (!(byId[bid] && m && score)) return;
+      const log = parseLog_(P.text(pr['수정 기록']));
+      byId[bid].ratings[m] = {
+        score: score, note: P.text(pr['코멘트']), felt: P.text(pr['느낀 노트']).split(/\s*·\s*/).filter(Boolean),
+        at: pg.created_time || '',                                                           // 처음 남긴 때 (멤버 평가 순서)
+        edited: log.length ? log[log.length - 1].t : (pg.last_edited_time || pg.created_time || ''),   // 마지막으로 고친 때
+        log: log.slice(0, -1).reverse().map((x) => ({ t: x.t, s: x.s, n: x.n || '', f: String(x.f || '').split(/\s*·\s*/).filter(Boolean) }))   // 이전 평가 (최근 것부터)
+      };
     });
   });
 
@@ -409,6 +419,22 @@ function saveRating_(b) {
     if (note !== null) props['코멘트'] = W.text(note);
     if (felt !== null) props['느낀 노트'] = W.text(felt.join(' · '));
 
+    // 수정 기록: 저장할 때마다 {t 시각, s 별점, n 코멘트, f 느낀 노트} 한 줄 (최근 12번). 마지막 줄 = 지금 평가
+    const now = new Date().toISOString();
+    let log = [];
+    if (found.length) {
+      const op = found[0].properties;
+      log = parseLog_(P.text(op['수정 기록']));
+      const old = { s: P.num(op['별점']), n: P.text(op['코멘트']), f: P.text(op['느낀 노트']) };
+      if (!log.length) log.push({ t: found[0].last_edited_time || found[0].created_time, s: old.s, n: old.n, f: old.f });   // 기록 칸 생기기 전 평가
+      const cur = { s: score, n: note !== null ? note : old.n, f: felt !== null ? felt.join(' · ') : old.f };
+      const last = log[log.length - 1];
+      if (last.s !== cur.s || last.n !== cur.n || last.f !== cur.f) log.push({ t: now, s: cur.s, n: cur.n, f: cur.f });
+    } else {
+      log.push({ t: now, s: score, n: note || '', f: felt ? felt.join(' · ') : '' });
+    }
+    props['수정 기록'] = W.long(JSON.stringify(log.slice(-12).map((x, i, a) => i === a.length - 1 ? x : { t: x.t, s: x.s, n: String(x.n || '').slice(0, 500), f: x.f })));
+
     if (found.length) {
       notion_('patch', 'pages/' + found[0].id, { properties: props });
     } else {
@@ -420,7 +446,11 @@ function saveRating_(b) {
     lock.releaseLock();
   }
   CacheService.getScriptCache().remove('club');
-  return { ok: true };
+  return { ok: true, at: new Date().toISOString() };
+}
+
+function parseLog_(s) {
+  try { const a = JSON.parse(s || '[]'); return Array.isArray(a) ? a.filter((x) => x && x.t) : []; } catch (e) { return []; }
 }
 
 // ---------------------------------------------------------------- 4) 레이더에서 TTCC에 담기
