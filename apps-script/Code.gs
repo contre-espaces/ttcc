@@ -340,7 +340,7 @@ function clubData_(fresh) {
       arrived: P.date(pr['도착일']),
       price: P.num(pr['가격']),
       currency: P.sel(pr['통화']) || 'KRW',
-      green: { farm: P.num(pr['생두 농가($/kg)']), fob: P.num(pr['생두 FOB($/kg)']), ddp: P.num(pr['생두 DDP($/kg)']) },   // 생두 1kg 값 (달러, 카드에 적힌 것만)
+      green: green_(pr, pg.created_time),   // 생두 1kg 값 (카드에 적힌 것만)
       rest: P.num(pr['디개싱(일)']),   // 로스팅 후 며칠부터 맛보기 좋은지 (비우면 페이지에서 7일)
       url: P.url(pr['상품 URL']),
       roaster: isSey_(pr) ? '' : P.sel(pr['로스터리']),
@@ -447,6 +447,39 @@ function saveRating_(b) {
   }
   CacheService.getScriptCache().remove('club');
   return { ok: true, at: new Date().toISOString() };
+}
+
+/** 생두 1kg 값: 노션에는 카드 그대로 달러, 페이지에서 원화로. 환율은 도착일 것으로 고정 (지난 DROP 값이 안 흔들리게) */
+function green_(pr, created) {
+  const g = { farm: P.num(pr['생두 농가($/kg)']), fob: P.num(pr['생두 FOB($/kg)']), ddp: P.num(pr['생두 DDP($/kg)']) };
+  if (g.farm || g.fob || g.ddp) {
+    const fx = usdKrw_(String(P.date(pr['도착일']) || created || '').slice(0, 10));
+    if (fx) { g.fx = fx.rate; g.fxDate = fx.date; }   // 환율을 못 받으면 페이지가 달러로 보여 줌
+  }
+  return g;
+}
+
+const FX_MEMO = {};
+function usdKrw_(day) {   // 유럽중앙은행(ECB) 환율, 주말·휴일이면 바로 앞 영업일
+  const today = new Date().toISOString().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day > today) day = today;
+  if (day in FX_MEMO) return FX_MEMO[day];
+  const key = 'fx:' + day, sp = PropertiesService.getScriptProperties(), sc = CacheService.getScriptCache();
+  const saved = sp.getProperty(key) || sc.get(key);
+  if (saved) return (FX_MEMO[day] = JSON.parse(saved));
+  let out = null;
+  try {
+    const res = UrlFetchApp.fetch('https://api.frankfurter.dev/v1/' + day + '?base=USD&symbols=KRW', { muteHttpExceptions: true });
+    if (res.getResponseCode() === 200) {
+      const d = JSON.parse(res.getContentText());
+      if (d.rates && d.rates.KRW > 0) out = { rate: d.rates.KRW, date: d.date };
+    }
+  } catch (e) { console.warn('환율 실패: ' + e.message); }
+  if (out) {
+    if (day < today) sp.setProperty(key, JSON.stringify(out));   // 지난 날짜: 영구 저장
+    else sc.put(key, JSON.stringify(out), 21600);                // 오늘: 6시간만 (저녁에 새 환율이 나옴)
+  }
+  return (FX_MEMO[day] = out);
 }
 
 function parseLog_(s) {
